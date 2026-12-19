@@ -134,3 +134,44 @@ ver_hook.py
 
 .idea
 .vscode
+
+# 面板的优雅停止标记
+panel/stop.flag
+
+# 防火墙策略快照（本机环境，不适合提交）
+*.wfw
+
+# metatube-server 运行时数据库（exe 入库，数据不入库）
+tools/metatube/*.db
+
+# 面板运行时产物
+panel/reports/
+panel/stop.flag
+panel/panel-state.json
+
+# metatube-server（第三方二进制，按需自行下载）与它的数据库
+tools/metatube/metatube-server.exe
+tools/metatube/metatube.db
+tools/metatube/*.db
+
+# 工具跑出来的库扫描结果（体积大、随时可重建）
+tools/_dead_entries.json
+tools/_foreign_actor_list.json
+
+# 本机防火墙策略快照
+*.wfw
+
+# 文档目录里可能有本地草稿
+docs/**/*.local.md
+panel/panel.log
+panel/__pycache__/
+panel/*.patch
+
+# 历史日志归档（每轮一个文件，只留最近 20 轮）
+logs/
+
+# 评审工具记录（非项目内容）
+.brooks-lint-history.json
+
+# 本地开发记录（保留在硬盘供查阅，不提交）
+notes-local/

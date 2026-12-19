@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>JavSP 整理面板</title>
+<link rel="stylesheet" href="/style.css">
+
+</head>
+<body>
+<div class="wrap">
+  <h1>JavSP 整理面板</h1>
+  <div class="sub">输出到已有目录时，同名文件夹会复用；同名影片文件会加 <code>-2</code> 后缀保留。</div>
+
+  <div class="card">
+    <div class="row">
+      <label>扫描目录</label>
+      <input id="scan" type="text" placeholder="要整理的影片所在文件夹，例如 D:\jav">
+      <button onclick="browse('scan')">浏览…</button>
+    </div>
+    <div class="row">
+      <label>输出根目录</label>
+      <input id="output" type="text" placeholder="例如 D:\JAV">
+      <button onclick="browse('output')">浏览…</button>
+    </div>
+    <div class="row">
+      <label>命名模板</label>
+      <input id="pattern" type="text" value="{actress}/[{num}] {title}">
+    </div>
+    <div class="row">
+      <label>并发数</label>
+      <select id="workers">
+        <option value="1">1（串行，排查用）</option>
+        <option value="3">3 个进程</option>
+        <option value="4">4 个进程</option>
+        <option value="5">5 个进程</option>
+      </select>
+      <button id="btnNet" onclick="netcheck()">网络检测</button>
+      <span id="netBadge" class="net">未检测</span>
+      <span id="mtBadge" class="net" title="metatube-server 是可选数据源，没启动不影响整理">MetaTube ?</span>
+      <button id="btnMtStart" class="mini" onclick="mtStart()" title="拉起 tools\metatube\metatube-server.exe（没有黑窗口，日志写 tools\metatube\server.log）">启动 MetaTube</button>
+      <button id="btnMtStop" class="mini danger" onclick="mtStop()" disabled title="停止面板启动的 metatube-server">停止</button>
+    </div>
+    <div class="row actions">
+      <button id="btnStart" class="primary" onclick="start()">开始整理</button>
+      <button id="btnStop" class="danger" onclick="stop()" title="处理完当前影片再退出，不会中断正在复制的文件">停止（跑完当前）</button>
+      <button id="btnForce" onclick="forceStop()" title="立即杀进程，正在复制的文件可能残缺">强制结束</button>
+      <button onclick="clearLog()">清空日志</button>
+      <span class="status"><span id="dot" class="dot"></span><span id="statusText">空闲</span></span>
+    </div>
+    <div class="progress"><div class="pbar"><i id="pfill"></i></div><span id="pText">—</span></div>
+    <div class="hint">并发 &gt; 1 时按片名哈希分片，多个进程互不重叠；日志前面的 <code>[#1]</code> 表示来自第几个进程。开工前建议先点「网络检测」。</div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <label>验证工具</label>
+      <button onclick="runTool('quick')" id="btnQuick">快速自检</button>
+      <button onclick="runTool('e2e')" id="btnE2e">端到端测试</button>
+      <button onclick="runTool('audit')" id="btnAudit">审计输出目录</button>
+      <button id="btnToolStop" class="danger" onclick="stopTool()" disabled>停止工具</button>
+      <span class="status"><span id="toolText">空闲</span></span>
+    </div>
+    <pre id="toolLog" class="logbox" hidden></pre>
+    <div class="hint">快速自检约 15 秒（不联网，90 项）；端到端测试约 1 分钟（会真抓一部片验证产物）；审计用上面填的「输出根目录」统计完整度。</div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <label>库健康</label>
+      <input id="healthRoot" type="text" placeholder="要检查的库目录，例如 D:\JAV">
+      <button onclick="browse('healthRoot')">浏览…</button>
+      <button id="btnHealth" onclick="scanHealth()">重新扫描</button>
+      <span class="status"><span id="healthAt">未扫描</span></span>
+    </div>
+    <div class="health" id="healthBody" hidden>
+      <div class="hscore"><b id="hScore">—</b><span class="hint" id="hHint"></span></div>
+      <div id="hRows"></div>
+      <div class="row actions" style="margin-top:12px">
+        <button id="btnFixAll" onclick="fixAll()">一键修复（秒级）</button>
+        <span class="status"><span id="fixText"></span></span>
+      </div>
+      <div class="row actions" style="margin-top:6px">
+        <button id="btnBackfill" onclick="startBackfill()">开始补刮削</button>
+        <button id="btnBfStop" class="danger" onclick="stopTool()" disabled>停止补刮削</button>
+        <span class="status"><span id="bfText">未开始</span></span>
+      </div>
+      <div class="progress" id="bfProgress" hidden>
+        <div class="pbar"><i id="bfFill"></i></div>
+        <span id="bfDetail">—</span>
+      </div>
+    </div>
+    <div class="hint">只读检查，不会修改任何文件；扫描约 5-10 秒。一键修复会按顺序处理上面所有「待处理」项，不含补刮削。</div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <label>最近运行</label>
+      <select id="reportSel" onchange="showReport()"><option>加载中…</option></select>
+      <button onclick="loadReports()">刷新</button>
+      <span class="status"><span id="reportText">—</span></span>
+    </div>
+    <pre id="reportLog" class="logbox" style="height:22vh;display:none"></pre>
+  </div>
+
+  <pre id="log" class="logbox"></pre>
+  <div class="hint">上面是实时输出。完整日志（含异常堆栈）：<span id="logFile">JavSP.log</span></div>
+</div>
+
+<script src="/app.js"></script>
+
+</body>
+</html>

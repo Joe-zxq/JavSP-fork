@@ -14,7 +14,7 @@ __all__ = ['scan_movies', 'get_fmt_size', 'get_remaining_path_len', 'replace_ill
 
 
 from javsp.avid import *
-from javsp.lib import re_escape
+from javsp.lib import re_escape, detect_special_attr
 from javsp.config import Cfg
 from javsp.datatype import Movie
 
@@ -85,11 +85,25 @@ def scan_movies(root: str) -> List[Movie]:
         else:
             logger.info(f"跳过了{skipped_cnt}个小于指定大小的视频文件")
         logger.debug('跳过的视频文件如下:\n' + '\n'.join(skipped_files))
+    # 同番号的多个文件，如果属性(-U 无码 / -C 中字)互不相同，就是同一部片的不同版本。
+    # 它们会被整理到同一个影片目录，交给 Jellyfin 当作"多版本"对待，
+    # 不参与下面的分片判定（否则会被当成"多部影片冲突"整组略过）。
+    multi_version = {}  # avid: [abspath1, abspath2...]
+    for avid, files in dic.copy().items():
+        if len(files) < 2:
+            continue
+        attrs = [detect_special_attr(f, avid) for f in files]
+        # 每个文件的属性必须互不相同且至少有一个带标记，才是"同一部片的不同版本"。
+        # 无标记的那一份也算一个版本（原版），所以条件是"至少有一份带标记"。
+        if len(set(attrs)) == len(attrs) and any(attrs):
+            multi_version[avid] = files
+            logger.debug(f'{avid} 有 {len(files)} 个不同版本: {attrs}')
+
     # 检查是否有多部影片对应同一个番号
     non_slice_dup = {}  # avid: [abspath1, abspath2...]
     for avid, files in dic.copy().items():
-        # 一一对应的直接略过
-        if len(files) == 1:
+        # 一一对应的直接略过；已识别为多版本的也不参与分片判定
+        if len(files) == 1 or avid in multi_version:
             continue
         dirs = set([os.path.split(i)[0] for i in files])
         # 不同位置的多部影片有相同番号时，略过并报错
@@ -150,8 +164,12 @@ def scan_movies(root: str) -> List[Movie]:
             mov.dvdid = get_id(files[0])
         mov.files = files
         mov.data_src = src
+        mov.multi_version = avid in multi_version
         logger.debug(f'影片数据源类型: {avid}: {src}')
         movies.append(mov)
+    if multi_version:
+        logger.info('以下番号有多个版本，会整理到同一个影片目录（Jellyfin 可切换版本）: '
+                    + ', '.join(f'{k}({len(v)})' for k, v in multi_version.items()))
     return movies
 
 

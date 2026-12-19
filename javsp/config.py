@@ -17,6 +17,10 @@ class Scanner(BaseConfig):
     minimum_size: ByteSize
     skip_nfo_dir: bool
     manual: bool
+    # 并行分片：把扫描结果按文件名排序后取 index, index+count, ... 交给本进程处理。
+    # 多个进程各自扫同一个目录、只处理自己那一份，互相不共享任何状态。
+    shard_index: NonNegativeInt = 0
+    shard_count: PositiveInt = 1
 
 class CrawlerID(str, Enum):
     airav = 'airav'
@@ -33,11 +37,23 @@ class CrawlerID(str, Enum):
     javdb = 'javdb'
     javlib = 'javlib'
     javmenu = 'javmenu'
+    metatube = 'metatube'
     mgstage = 'mgstage'
     njav = 'njav'
     prestige = 'prestige'
     arzon = 'arzon'
     arzon_iv = 'arzon_iv'
+
+class Metatube(BaseConfig):
+    """自建 metatube-server 的接入配置（可选源）
+
+    server 未启动时该源会静默跳过，不影响其它爬虫。
+    """
+    enabled: bool = True
+    server: Url = 'http://127.0.0.1:8080'
+    # 单次请求超时；本地服务正常时应在 100ms 内响应
+    timeout: Duration = 'PT10S'
+
 
 class Network(BaseConfig):
     proxy_server: Url | None
@@ -115,6 +131,8 @@ class Crawler(BaseConfig):
     sleep_after_scraping: Duration
     use_javdb_cover: UseJavDBCover
     normalize_actress_name: bool
+    # 可选的 metatube-server 接入配置
+    metatube: Metatube = Field(default_factory=Metatube)
 
 class MovieDefault(BaseConfig):
     title: str
@@ -125,6 +143,8 @@ class MovieDefault(BaseConfig):
     publisher: str
 
 class PathSummarize(BaseConfig):
+    # 整理后文件的存放根目录。留空时在运行时询问（Windows下弹出选择框）
+    output_root: Path | None = None
     output_folder_pattern: str
     basename_pattern: str
     length_maximum: PositiveInt
@@ -140,6 +160,11 @@ class NFOSummarize(BaseConfig):
     title_pattern: str
     custom_genres_fields: list[str]
     custom_tags_fields: list[str]
+    # 是否把文件名里的 -U/-C/-UC 标记写进 nfo 的 tag（Jellyfin 会显示在"标签"里）
+    attr_tags: bool = True
+    # 上述标记对应的标签文本
+    attr_tag_names: Dict[str, str] = Field(
+        default_factory=lambda: {'U': '无码', 'C': '中字'})
 
 class ExtraFanartSummarize(BaseConfig):
     enabled: bool

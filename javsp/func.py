@@ -26,19 +26,36 @@ except ImportError:
 from javsp.web.base import *
 from javsp.lib import re_escape, resource_path
 
+from javsp.config import Cfg
 from javsp.prompt import prompt
 
-__all__ = ['select_folder', 'get_scan_dir', 'remove_trail_actor_in_title',
-           'shutdown', 'CLEAR_LINE', 'check_update', 'split_by_punc']
+__all__ = ['select_folder', 'get_scan_dir', 'get_output_root', 'remove_trail_actor_in_title',
+           'shutdown', 'CLEAR_LINE', 'check_update', 'split_by_punc', 'shard_movies',
+           'stop_requested']
 
 
 CLEAR_LINE = '\r\x1b[K'
 logger = logging.getLogger(__name__)
 
 
+def _can_prompt_gui() -> bool:
+    """能否弹出文件夹选择框
+
+    USE_GUI 只表示 tkinter 能导入，不代表当前进程有可用的桌面会话：
+    网页面板启动的子进程没有控制台，一旦弹出对话框就会永久阻塞，
+    而面板的"停止"只在影片循环里检查，届时只能强制结束。
+    """
+    if not USE_GUI:
+        return False
+    try:
+        return sys.stdin is not None and sys.stdin.isatty()
+    except (AttributeError, ValueError):
+        return False
+
+
 def select_folder(default_dir=''):
     """使用文件对话框提示用户选择一个文件夹"""
-    if not USE_GUI:
+    if not _can_prompt_gui():
         logger.error("无法打开窗口，请通过命令行的方式输入扫描路径")
         exit(1)
     window = Tk()
@@ -58,6 +75,8 @@ def get_scan_dir(cfg_scan_dir: Path | None) -> str | None:
         else:
             logger.error(f"配置的待整理文件夹无效：'{cfg_scan_dir}'")
     else:
+        if not Cfg().other.interactive:
+            return None
         if platform.system().lower() == 'windows':
             print('请选择要整理的文件夹：', end='')
             root = select_folder()
@@ -65,6 +84,57 @@ def get_scan_dir(cfg_scan_dir: Path | None) -> str | None:
             root = prompt('请选择要整理的文件夹路径，必须是绝对路径: ', "要整理的文件夹")
         print(root)
         return root
+
+
+def get_output_root(cfg_output_root: Path | None, default_dir: str = '') -> str | None:
+    """综合配置和用户选择，返回整理后文件的存放根目录
+
+    返回 None 表示没有指定根目录，沿用旧行为（相对扫描目录）。
+    """
+    if cfg_output_root:
+        try:
+            os.makedirs(cfg_output_root, exist_ok=True)
+            return os.path.normpath(str(cfg_output_root))
+        except OSError as e:
+            logger.error(f"配置的输出文件夹不可用: '{cfg_output_root}' ({e})，请重新选择")
+    # 非交互场景（面板/重定向运行）没有 stdin，不能走下面的选择框，否则会永久阻塞
+    if not Cfg().other.interactive:
+        return None
+    if platform.system().lower() == 'windows':
+        print('请选择输出文件夹（取消则整理到扫描目录内）：', end='')
+        root = select_folder(default_dir)
+    else:
+        root = prompt('请输入输出文件夹路径，留空则整理到扫描目录内: ', '输出文件夹')
+    print(root or '（未选择，沿用扫描目录）')
+    return os.path.normpath(root) if root else None
+
+
+def stop_requested() -> bool:
+    """是否收到了"优雅停止"请求
+
+    网页面板停止时会往 JAVSP_STOP_FILE 指向的文件写一份标记；
+    本进程只在"一部影片处理完"之后检查它，所以不会打断正在移动/写入的文件。
+    """
+    path = os.environ.get('JAVSP_STOP_FILE')
+    return bool(path) and os.path.exists(path)
+
+
+def shard_movies(movies, index: int, count: int):
+    """把影片列表按"片名哈希"分成 count 份，返回第 index 份
+
+    用哈希而不是"排序后取模"，是为了让多个进程各自扫描时也能得到一致的分片结果：
+    即使某个进程启动较晚、目录里已经少了几部片，同一部片依然只会落在同一个分片里，
+    不会出现两个进程抢同一部、或者某部片没人处理的情况。
+    """
+    if count <= 1:
+        return list(movies)
+    import hashlib
+
+    def shard_of(movie) -> int:
+        key = '|'.join(sorted(str(f).lower().replace('\\', '/') for f in movie.files))
+        return int(hashlib.md5(key.encode('utf-8')).hexdigest(), 16) % count
+
+    return [m for m in sorted(movies, key=lambda m: str(m.files[0]).lower()) if shard_of(m) == index]
 
 
 def remove_trail_actor_in_title(title:str, actors:list) -> str:

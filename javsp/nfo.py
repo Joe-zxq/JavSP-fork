@@ -3,15 +3,21 @@ from lxml.etree import tostring
 from lxml.builder import E
 
 
-from javsp.datatype import MovieInfo
+from javsp.datatype import MovieInfo, censor_text
 from javsp.config import Cfg
 
 
-def write_nfo(info: MovieInfo, nfo_file):
-    """将存储了影片信息的'info'写入到nfo文件中"""
+def write_nfo(info: MovieInfo, nfo_file, attr_str: str = ''):
+    """将存储了影片信息的'info'写入到nfo文件中
+
+    attr_str: 文件名里的特殊标记('-U'/'-C'/'-UC')。刮削数据里通常没有这个信息，
+    但用户自己命名的文件往往带了它，所以这里单独传进来，按配置写成标签。
+    """
     # NFO spec: https://kodi.wiki/view/NFO_files/Movies
     nfo = E.movie()
     dic = info.get_info_dic()
+    # 文件名带 -U 时以文件名为准，避免和站点数据一起出现"无码"+"有码"
+    dic['censor'] = censor_text(info, attr_str)
 
     if info.nfo_title:
         nfo.append(E.title(info.nfo_title))
@@ -71,6 +77,14 @@ def write_nfo(info: MovieInfo, nfo_file):
     # 添加自定义tag
     for tag_new in Cfg().summarizer.nfo.custom_tags_fields:
             tags.append(tag_new.format(**dic))
+    # 文件名里的 -U/-C/-UC 标记：刮削站点几乎不会给"这是无码流出/内嵌字幕版"，
+    # 但用户自己的文件名里有，写进 tag 后 Jellyfin 会在详情页的"标签"里显示
+    if attr_str and Cfg().summarizer.nfo.attr_tags:
+        attr_tag_names = Cfg().summarizer.nfo.attr_tag_names or {}
+        for flag in ('U', 'C'):
+            tag_name = attr_tag_names.get(flag)
+            if flag in attr_str and tag_name:
+                tags.append(tag_name)
     # 去重
     tags = list(set(tags))
     # 写入tag

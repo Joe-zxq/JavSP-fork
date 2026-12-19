@@ -24,7 +24,9 @@ scanner:
 ################################
 network:
   # 设置代理服务器地址，支持 http, socks5/socks5h 代理，比如'http://127.0.0.1:1080'
-  # null表示禁用代理
+  # null 表示不使用固定代理（走系统环境/直连）；
+  # 需要固定代理但不想改本文件时，可用环境变量覆盖，例如：
+  #   JAVSP_NETWORK.PROXY_SERVER=http://127.0.0.1:7897
   proxy_server: null
   # 各个站点的免代理地址。地址失效时软件会自动尝试获取新地址，你也可以手动设置
   proxy_free:
@@ -42,7 +44,9 @@ crawler:
   # 要使用的爬虫列表（汇总数据时从前到后进行）
   # airav avsox avwiki fanza fc2 fc2fan javbus javdb javlib javmenu jav321 mgstage prestige arzon arzon_iv
   selection:
-    normal: [airav, avsox, javbus, javdb, javlib, jav321, mgstage, prestige]
+    # 前 5 个是当前确认可用的源；后面几个暂时保留（原因未排查清楚，先不删）
+    # metatube 是可选源：需要本机跑 tools/metatube/metatube-server.exe，没启动会自动跳过
+    normal: [mgstage, prestige, avwiki, jav321, metatube, airav, avsox, javbus, javdb, javlib]
     fc2: [fc2, avsox, javdb, javmenu, fc2ppvdb]
     cid: [fanza]
     getchu: [dl_getchu]
@@ -58,6 +62,14 @@ crawler:
   # 刮削一部电影后的等待时间（设置为0禁用此功能）
   # https://en.wikipedia.org/wiki/ISO_8601#Durations
   sleep_after_scraping: PT1S
+  # 自建的 metatube-server（可选源，内置 30+ 个站，覆盖 carib/HEYZO/FC2/麻豆等）
+  # 启动方式：双击 tools\metatube\start-metatube.bat
+  # server 没启动时会自动跳过，不影响其它爬虫
+  metatube:
+    enabled: true
+    server: "http://127.0.0.1:8080"
+    # 请求超时；本地服务正常时几十毫秒内就返回
+    timeout: PT10S
   # 是否使用javdb的封面（fallback/yes/no, 默认fallback: 如果能从别的站点获得封面则不用javdb的以避免水印）
   use_javdb_cover: fallback
   # 是否统一女优艺名。启用时会尝试将女优的多个艺名统一成一个
@@ -73,9 +85,14 @@ summarizer:
 
   # 路径相关的选项
   path: 
+    # 整理后文件的存放根目录（建议填绝对路径）。留空时在运行时询问；直接回车/取消则沿用旧行为（相对扫描目录）
+    output_root: null
     # 存放影片、封面等文件的文件夹路径
-    output_folder_pattern: '#整理完成/{actress}/[{num}] {title}'
+    # 设置了 output_root 时，此模板会被视为相对 output_root；模板本身是绝对路径时以模板为准
+    output_folder_pattern: '{actress}/[{num}] {title}'
     # 影片、封面、nfo信息文件等的文件名将基于下面的规则来创建
+    # 模板里可以用 {attr}：文件名带 -U/-C/-UC 时会被替换成对应后缀，否则为空。
+    # 例如想保留标记：basename_pattern: '{num}{attr}' → ABC-123-UC.mp4
     basename_pattern: '{num}'
     # 允许的最长文件路径（路径过长时将据此自动截短标题）
     length_maximum: 250
@@ -109,7 +126,16 @@ summarizer:
     # 要添加到自定义分类的字段，空列表表示不添加
     custom_genres_fields: ['{genre}', '{censor}']
     # 要添加到自定义标签的字段，空列表表示不添加
-    custom_tags_fields: ['{genre}', '{censor}']
+    # 注意：Jellyfin 的标签会出现在库筛选器里，把 {genre} 也写进 tag 会让标签数量爆炸（几千个），
+    # 所以这里只放少量稳定的分类；genre 已经在 custom_genres_fields 里了
+    custom_tags_fields: ['{censor}']
+    # 是否把文件名里的 -U（无码流出/破解）、-C（内嵌字幕）、-UC 写进 nfo 的 tag
+    # Jellyfin/Emby 会在影片详情页的“标签”里显示，也可以用来筛选
+    attr_tags: true
+    # 上述标记对应的标签文本
+    attr_tag_names:
+      U: 无码
+      C: 中字
   # 依次设置 已知无码/已知有码/不确定 这三种情况下 {censor} 对应的文本(可以利用此变量将有码/无码影片整理到不同文件夹)
   censor_options_representation: ['无码', '有码', '打码情况未知']
 

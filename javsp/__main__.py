@@ -26,13 +26,14 @@ from javsp.print import TqdmOut
 from javsp.cropper import Cropper, get_cropper
 
 
-# 将StreamHandler的stream修改为TqdmOut，以与Tqdm协同工作
-root_logger = logging.getLogger()
-for handler in root_logger.handlers:
-    if type(handler) == logging.StreamHandler:
-        handler.stream = TqdmOut
+# 初始化日志：控制台（经 TqdmOut，与 tqdm 协同）+ JavSP.log / FileMove.log 文件
+from javsp.log import setup_logging, MSG
+setup_logging()
 
 logger = logging.getLogger('main')
+
+# 整理后文件的存放根目录，None 表示沿用旧行为（相对扫描目录）
+OUTPUT_ROOT = None
 
 
 from javsp.lib import resource_path
@@ -40,7 +41,7 @@ from javsp.nfo import write_nfo
 from javsp.file import *
 from javsp.func import *
 from javsp.image import *
-from javsp.datatype import Movie, MovieInfo
+from javsp.datatype import Movie, MovieInfo, censor_text
 from javsp.web.base import download
 from javsp.web.exceptions import *
 from javsp.web.translate import translate_movie_info
@@ -259,6 +260,14 @@ def info_summary(movie: Movie, all_info: Dict[str, MovieInfo]):
     movie.info = final_info
     return True
 
+def get_save_dir(pattern: str, copyd: dict) -> str:
+    """按命名模板生成目标文件夹；设置了输出根目录时，把相对路径拼接到根目录下"""
+    save_dir = os.path.normpath(pattern.format(**copyd)).strip()
+    if OUTPUT_ROOT and not os.path.isabs(save_dir):
+        save_dir = os.path.join(OUTPUT_ROOT, save_dir)
+    return save_dir
+
+
 def generate_names(movie: Movie):
     """按照模板生成相关文件的文件名"""
 
@@ -272,6 +281,10 @@ def generate_names(movie: Movie):
     info = movie.info
     # 准备用来填充命名模板的字典
     d = info.get_info_dic()
+    # 文件名里的 -U/-C/-UC 标记（''/'-U'/'-C'/'-UC'），可在命名模板里用 {attr}
+    d['attr'] = movie.attr_str
+    # 文件名带 -U 时，{censor} 以文件名为准（站点对无码流出片通常仍标"有码"）
+    d['censor'] = censor_text(info, movie.attr_str)
 
     if info.actress and len(info.actress) > Cfg().summarizer.path.max_actress_count:
         logging.debug('女优人数过多，按配置保留了其中的前n个: ' + ','.join(info.actress))
@@ -324,7 +337,7 @@ def generate_names(movie: Movie):
         for sub_end in range(len(title_break), 0, -1):
             copyd['title'] = replace_illegal_chars(''.join(title_break[:sub_end]).strip())
             if Cfg().summarizer.move_files:
-                save_dir = os.path.normpath(Cfg().summarizer.path.output_folder_pattern.format(**copyd)).strip()
+                save_dir = get_save_dir(Cfg().summarizer.path.output_folder_pattern, copyd)
                 basename = os.path.normpath(Cfg().summarizer.path.basename_pattern.format(**copyd)).strip()
             else:
                 # 如果不整理文件，则保存抓取的数据到当前目录
@@ -352,7 +365,7 @@ def generate_names(movie: Movie):
             ext = os.path.splitext(filebasename)[1]
             basename = filebasename.replace(ext, '')
         else:
-            save_dir = os.path.normpath(Cfg().summarizer.path.output_folder_pattern.format(**copyd)).strip()
+            save_dir = get_save_dir(Cfg().summarizer.path.output_folder_pattern, copyd)
             basename = os.path.normpath(Cfg().summarizer.path.basename_pattern.format(**copyd)).strip()
         movie.save_dir = save_dir
         movie.basename = basename
@@ -364,7 +377,17 @@ def generate_names(movie: Movie):
         return legalize_info()
 
 def reviewMovieID(all_movies, root):
-    """人工检查每一部影片的番号"""
+    """人工检查每一部影片的番号
+
+    非交互模式（网页面板、重定向运行等没有 stdin 的场景）下无法逐部确认，
+    直接沿用自动识别的番号；原实现在这里会调用 prompt() 后 exit(1)，
+    导致第一部影片就让整批任务结束。
+    """
+    if not Cfg().other.interactive:
+        logger.warning('非交互模式，跳过番号人工确认，直接使用自动识别的番号')
+        for movie in all_movies:
+            logger.info(f'使用自动识别番号: {movie.dvdid or movie.cid}')
+        return
     count = len(all_movies)
     logger.info('进入手动模式检查番号: ')
     for i, movie in enumerate(all_movies, start=1):
@@ -430,7 +453,7 @@ def RunNormalMode(all_movies):
         else:
             raise Exception(msg + '\n')
 
-    outer_bar = tqdm(all_movies, desc='整理影片', ascii=True, leave=False)
+    outer_bar = tqdm(all_movies, desc='整理影片', ascii=True, leave=False, disable=None)
     total_step = 6
     if Cfg().translator.engine:
         total_step += 1
@@ -438,12 +461,19 @@ def RunNormalMode(all_movies):
         total_step += 1
 
     return_movies = []
-    for movie in outer_bar:
+    for seq, movie in enumerate(outer_bar, start=1):
+        # 只在一部影片开始前检查停止请求：正在移动/写入的文件不会被中途打断
+        if stop_requested():
+            remain = len(all_movies) - seq + 1
+            scope = '本分片' if Cfg().scanner.shard_count > 1 else ''
+            logger.warning(f'收到停止请求：已完成 {seq - 1} 部，{scope}剩余 {remain} 部未处理')
+            break
+        created_dir = False     # 目标目录是否由本次运行新建（失败时要整个删掉）
         try:
             # 初始化本次循环要整理影片任务
-            filenames = [os.path.split(i)[1] for i in movie.files]
-            logger.info('正在整理: ' + ', '.join(filenames))
-            inner_bar = tqdm(total=total_step, desc='步骤', ascii=True, leave=False)
+            filenames = [os.path.split(f)[1] for f in movie.files]
+            logger.info(MSG['movie_start'].format(files=', '.join(filenames)))
+            inner_bar = tqdm(total=total_step, desc='步骤', ascii=True, leave=False, disable=None)
             # 依次执行各个步骤
             inner_bar.set_description(f'启动并发任务')
             all_info = parallel_crawler(movie, inner_bar)
@@ -461,8 +491,15 @@ def RunNormalMode(all_movies):
 
             generate_names(movie)
             check_step(movie.save_dir, '无法按命名规则生成目标文件夹')
-            if not os.path.exists(movie.save_dir):
-                os.makedirs(movie.save_dir)
+            # 同名的文件夹已存在时直接复用，不新建带后缀的目录
+            created_dir = not os.path.isdir(movie.save_dir)
+            os.makedirs(movie.save_dir, exist_ok=True)
+            # 目标位置已有同名影片时，整部改名（视频+nfo+图片），避免覆盖前一部
+            if Cfg().summarizer.move_files and movie.resolve_collision():
+                # 只换目录，不能再调 generate_names：它会按模板把 save_dir 重算回原值
+                created_dir = not os.path.isdir(movie.save_dir)
+                os.makedirs(movie.save_dir, exist_ok=True)
+                logger.info(f'目标位置已有同名影片，本次保存到: {os.path.basename(movie.save_dir)}')
 
             inner_bar.set_description('下载封面图片')
             if Cfg().summarizer.cover.highres:
@@ -488,44 +525,56 @@ def RunNormalMode(all_movies):
                 scrape_interval = Cfg().summarizer.extra_fanarts.scrap_interval.total_seconds()
                 inner_bar.set_description('下载剧照')
                 if movie.info.preview_pics:
-                    extrafanartdir = movie.save_dir + '/extrafanart'
-                    os.mkdir(extrafanartdir)
+                    extrafanartdir = os.path.join(movie.save_dir, 'extrafanart')
+                    os.makedirs(extrafanartdir, exist_ok=True)
                     for (id, pic_url) in enumerate(movie.info.preview_pics):
                         inner_bar.set_description(f"Downloading extrafanart {id} from url: {pic_url}")
                                                                                                                                 
                         fanart_destination = f"{extrafanartdir}/{id}.png"
+                        if os.path.exists(fanart_destination):
+                            logger.debug(f"剧照已存在，跳过: {fanart_destination}")
+                            continue
                         try:
                             info = download(pic_url, fanart_destination)
-                            if valid_pic(fanart_destination):
-                                filesize = get_fmt_size(pic_path)
-                                width, height = get_pic_size(pic_path)
-                                elapsed = time.strftime("%M:%S", time.gmtime(info['elapsed']))
-                                speed = get_fmt_size(info['rate']) + '/s'
-                                logger.info(f"已下载剧照{pic_url} {id}.png: {width}x{height}, {filesize} [{elapsed}, {speed}]")
-                            else:
-                                check_step(False, f"下载剧照{id}: {pic_url}失败")
-                        except:
-                            check_step(False, f"下载剧照{id}: {pic_url}失败")
+                            if not valid_pic(fanart_destination):
+                                raise ValueError('下载到的图片无效')
+                            filesize = get_fmt_size(fanart_destination)
+                            width, height = get_pic_size(fanart_destination)
+                            elapsed = time.strftime("%M:%S", time.gmtime(info['elapsed']))
+                            speed = get_fmt_size(info['rate']) + '/s'
+                            logger.info(f"已下载剧照{pic_url} {id}.png: {width}x{height}, {filesize} [{elapsed}, {speed}]")
+                        except Exception as e:
+                            # 剧照只是加分项，单张失败不应该让整部影片失败；
+                            # 顺手删掉坏文件，否则下次会因为"已存在"被永久跳过
+                            logger.warning(f"剧照下载失败，跳过该张: {pic_url}: {e}")
+                            try:
+                                if os.path.exists(fanart_destination) and not valid_pic(fanart_destination):
+                                    os.remove(fanart_destination)
+                            except OSError:
+                                pass
                         time.sleep(scrape_interval)
                 check_step(True)
 
             inner_bar.set_description('写入NFO')
-            write_nfo(movie.info, movie.nfo_file)
+            write_nfo(movie.info, movie.nfo_file, movie.attr_str)
             check_step(True)
             if Cfg().summarizer.move_files:
                 inner_bar.set_description('移动影片文件')
                 movie.rename_files(Cfg().summarizer.path.hard_link)
                 check_step(True)
-                logger.info(f'整理完成，相关文件已保存到: {movie.save_dir}\n')
+                logger.info(MSG['movie_ok'].format(path=movie.save_dir) + '\n')
             else:
                 logger.info(f'刮削完成，相关文件已保存到: {movie.nfo_file}\n')
 
             if movie != all_movies[-1] and Cfg().crawler.sleep_after_scraping > Duration(0):
                 time.sleep(Cfg().crawler.sleep_after_scraping.total_seconds())
             return_movies.append(movie)
-        # except Exception as e:
-        #     logger.debug(e, exc_info=True)
-        #     logger.error(f'整理失败: {e}')
+        except Exception as e:
+            logger.debug(e, exc_info=True)
+            logger.error(MSG['movie_fail'].format(reason=e))
+            # 失败的整理不该在库里留下空壳目录（只有封面/nfo、没有视频）
+            if Cfg().summarizer.move_files:
+                movie.cleanup_failed(created_dir, OUTPUT_ROOT or '')
         finally:
             inner_bar.close()
     return return_movies
@@ -548,6 +597,11 @@ def download_cover(covers, fanart_path, big_covers=[]):
                     return (url, pic_path)
             except requests.exceptions.HTTPError:
                 # HTTPError通常说明猜测的高清封面地址实际不可用，因此不再重试
+                try:
+                    if os.path.exists(pic_path) and not valid_pic(pic_path):
+                        os.remove(pic_path)
+                except OSError:
+                    pass
                 break
     # 如果没有高清封面或高清封面下载失败
     for url in covers:
@@ -560,6 +614,11 @@ def download_cover(covers, fanart_path, big_covers=[]):
                     return (url, pic_path)
                 else:
                     logger.debug(f"图片无效或已损坏: '{url}'，尝试更换下载地址")
+                    # 站点返回的是 403/404 的错误页（会被存成 .jpg），留着会被当成有效封面
+                    try:
+                        os.remove(pic_path)
+                    except OSError:
+                        pass
                     break
             except Exception as e:
                 logger.debug(e, exc_info=True)
@@ -591,7 +650,7 @@ def entry():
         print(e.errors())
         exit(1)
 
-    global actressAliasMap
+    global actressAliasMap, OUTPUT_ROOT
     if Cfg().crawler.normalize_actress_name:
         actressAliasFilePath = resource_path("data/actress_alias.json")
         with open(actressAliasFilePath, "r", encoding="utf-8") as file:
@@ -605,6 +664,8 @@ def entry():
     check_update(Cfg().other.check_update, Cfg().other.auto_update)
     root = get_scan_dir(Cfg().scanner.input_directory)
     error_exit(root, '未选择要扫描的文件夹')
+    OUTPUT_ROOT = get_output_root(Cfg().summarizer.path.output_root, root)
+    logger.info(f'输出文件夹: {OUTPUT_ROOT or "（与扫描目录相同）"}')
     # 导入抓取器，必须在chdir之前
     import_crawlers()
     os.chdir(root)
@@ -614,10 +675,29 @@ def entry():
     movie_count = len(recognized)
     recognize_fail = []
     error_exit(movie_count, '未找到影片文件')
-    logger.info(f'扫描影片文件：共找到 {movie_count} 部影片')
+    logger.info(MSG['scan_done'].format(count=movie_count))
+    shard_index, shard_count = Cfg().scanner.shard_index, Cfg().scanner.shard_count
+    if shard_count > 1:
+        if shard_index >= shard_count:
+            error_exit(False, f'分片参数无效: shard_index={shard_index} shard_count={shard_count}')
+        # 按片名哈希分片：每个进程各自扫描也能得到一致归属，不怕启动先后
+        recognized = shard_movies(recognized, shard_index, shard_count)
+        logger.info(MSG['shard_assigned'].format(index=shard_index + 1, count=shard_count,
+                                                mine=len(recognized), total=movie_count))
+        if not recognized:
+            logger.info('分片内没有影片，本进程直接结束')
+            sys.exit(0)
     if Cfg().scanner.manual:
         reviewMovieID(recognized, root)
-    RunNormalMode(recognized + recognize_fail)
+    total = len(recognized) + len(recognize_fail)
+    finished = RunNormalMode(recognized + recognize_fail)
+    failed = total - len(finished)
+    if stop_requested():
+        logger.warning('已按停止请求提前结束：重新开始会继续处理剩余影片')
+    elif failed:
+        logger.warning(f'本次共 {total} 部影片，成功 {len(finished)} 部，失败 {failed} 部；失败原因见上方日志与 JavSP.log')
+    elif total:
+        logger.info(f'本次共 {total} 部影片，全部整理完成')
 
     sys.exit(0)
 

@@ -1,0 +1,29 @@
+# 统一行尾：仓库内一律 LF，检出到 Windows 工作区也保持 LF。
+#
+# 背景：此前仓库没有这个文件，工作区文件是 CRLF、index 里是 LF，
+# 于是任何一次编辑都会产生"整文件重写"的假 diff（.gitignore 曾出现 142/136 行改动，
+# 实际只新增了 6 行），review 和 blame 都被噪声淹没。
+#
+# 只对文本文件生效；图片等二进制文件交给 git 自动判断。
+* text=auto eol=lf
+
+# 已经以 CRLF 提交进仓库的历史文件：保持原样，避免这次改动顺带产生大段无意义的 diff。
+# 若之后要彻底统一，可删掉这几行再执行 git add --renormalize .
+javsp/web/exceptions.py -text
+javsp/web/javmenu.py    -text
+tools/airav_search.py   -text
+unittest/testdata_avid.txt -text
+
+# 明确的二进制文件，禁止任何行尾转换
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.ico  binary
+*.zip  binary
+*.exe  binary
+*.ttf  binary
+*.woff binary
+
+# .bat 必须在工作区保持 CRLF，否则 Windows cmd 解析异常
+*.bat text eol=crlf

@@ -247,11 +247,23 @@ def download(url, output_path, desc=None):
         desc = url.split('/')[-1]
     referrer = headers.copy()
     referrer['referer'] = url[:url.find('/', 8)+1]  # 提取base_url部分
-    with DownloadProgressBar(unit='B', unit_scale=True,
-                             miniters=1, desc=desc, leave=False) as t:
+    started = time.time()
+    with DownloadProgressBar(unit='B', unit_scale=True, miniters=1, desc=desc,
+                             leave=False, disable=None) as t:
         urlretrieve(url, filename=output_path, reporthook=t.update_to, headers=referrer)
         info = {k: t.format_dict[k] for k in ('total', 'elapsed', 'rate')}
-        return info
+    if not info.get('rate'):
+        # 输出被重定向（网页面板）时进度条会被禁用，tqdm 不再累计进度，
+        # 这里按实际耗时和文件大小补算，保证日志里的速度和体积仍然准确
+        elapsed = time.time() - started
+        try:
+            size = os.path.getsize(output_path)
+        except OSError:
+            size = 0
+        info['total'] = info.get('total') or size
+        info['elapsed'] = elapsed
+        info['rate'] = (size / elapsed) if elapsed > 0 else 0
+    return info
 
 
 def open_in_chrome(url, new=0, autoraise=True):

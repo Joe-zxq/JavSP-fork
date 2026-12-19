@@ -57,6 +57,10 @@ def get_html_wrapper(url):
         else:
             html = resp2html(r)
             return html
+    elif r.status_code == 451:
+        # 451 = 站点按法律/地区原因拒绝服务，和 403 一样属于'被封锁'，不是代码错误。
+        # 按 SiteBlocked 抛出：上层只记一行 ERROR，不打无意义的堆栈。
+        raise SiteBlocked(f'JavDB: 451 站点按地区封锁了当前 IP 的访问，请更换代理节点: {url}')
     elif r.status_code in (403, 503):
         html = resp2html(r)
         code_tag = html.xpath("//span[@class='code-label']/span")

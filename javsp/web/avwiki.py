@@ -1,5 +1,6 @@
 """从av-wiki抓取数据"""
 import logging
+import re
 
 
 from javsp.web.base import *
@@ -8,6 +9,69 @@ from javsp.datatype import MovieInfo
 
 logger = logging.getLogger(__name__)
 base_url = 'https://av-wiki.net'
+
+# 页面上的字段名 → MovieInfo 属性
+# メーカー 是厂牌（如 プレステージ），レーベル 是它下面的子品牌（如 ABSOLUTELY FANTASIA），
+# 两者不能都写进 producer，否则 nfo 的 <studio> 会随抓取顺序在不同厂牌间跳动
+ATTR_MAP = {
+    'メーカー': 'producer',
+    'レーベル': 'publisher',
+    'AV女優名': 'actress',
+    'メーカー品番': 'dvdid',
+    'FANZA品番': 'cid',
+    'シリーズ': 'serial',
+    '配信開始日': 'publish_date',
+}
+
+
+def _cell_value(dd):
+    """表格单元格的文本：有链接时取链接文字（女优名可能是多个）"""
+    links = dd.xpath('a')
+    if links:
+        values = [(a.text_content() or '').strip() for a in links]
+        values = [v for v in values if v]
+        if len(values) > 1:
+            return values
+        if values:
+            return values[0]
+    return (dd.text_content() or '').strip()
+
+
+def _pick_cover(html, dvdid: str) -> str:
+    """从页面里挑出本番号的封面图
+
+    av-wiki 的封面来自不同图床（DMM、mgstage），文件名里一般带番号，
+    所以按"URL 里含标签+数字"来匹配，避免抓到侧栏推荐位的其它影片封面。
+    """
+    label, _, number = dvdid.partition('-')
+    if number:
+        pattern = re.compile(re.escape(label) + r'[-_/]?0*' + re.escape(number), re.I)
+    else:
+        pattern = re.compile(re.escape(dvdid), re.I)
+
+    for img in html.xpath('//img'):
+        urls = []
+        src = img.get('src') or ''
+        if src and not src.startswith('data:'):
+            urls.append(src)
+        for part in (img.get('srcset') or '').split(','):
+            url = part.strip().split(' ')[0]
+            if url:
+                urls.append(url)
+        for url in urls:
+            if 'wp-content' in url:
+                continue
+            if pattern.search(url):
+                return url.split('?')[0]
+
+    # 兜底：已知图床上的第一张图
+    for img in html.xpath('//img'):
+        src = img.get('src') or ''
+        if 'wp-content' in src:
+            continue
+        if any(host in src for host in ('pics_dig', 'awsimgsrc', 'image.mgstage.com')):
+            return src.split('?')[0]
+    return ''
 
 
 def parse_data(movie: MovieInfo):
@@ -21,42 +85,43 @@ def parse_data(movie: MovieInfo):
         raise MovieNotFoundError(__name__, movie.dvdid)
     html = resp2html(resp)
 
-    cover_tag = html.xpath("//header/div/a[@class='image-link-border']/img")
-    if cover_tag:
-        try:
-            srcset = cover_tag[0].get('srcset').split(', ')
-            src_set_urls = {}
-            for src in srcset:
-                url, width = src.split()
-                width = int(width.rstrip('w'))
-                src_set_urls[width] = url
-            max_pic = sorted(src_set_urls.items(), key=lambda x:x[0], reverse=True)
-            movie.cover = max_pic[0][1]
-        except:
-            movie.cover = cover_tag[0].get('src')
-    body = html.xpath("//section[@class='article-body']")[0]
-    title = body.xpath("div/p/text()")[0]
-    title = title.replace(f"【{movie.dvdid}】", '')
-    cite_url = body.xpath("div/cite/a/@href")[0]
-    cite_url = cite_url.split('?aff=')[0]
-    info = body.xpath("dl[@class='dltable']")[0]
-    dt_txt_ls, dd_tags = info.xpath("dt/text()"), info.xpath("dd")
+    # 元数据表：站点把字段放在 <dl class="dltable"> 的 dt/dd 里
     data = {}
-    for dt_txt, dd in zip(dt_txt_ls, dd_tags):
-        dt_txt = dt_txt.strip()
-        a_tag = dd.xpath('a')
-        if len(a_tag) == 0:
-            dd_txt = dd.text.strip()
-        else:
-            dd_txt = [i.text.strip() for i in a_tag]
-        if isinstance(dd_txt, list) and dt_txt != 'AV女優名':    # 只有女优名以列表的数据格式保留
-            dd_txt = dd_txt[0]
-        data[dt_txt] = dd_txt
+    for table in html.xpath("//dl[@class='dltable']"):
+        for dt, dd in zip(table.xpath('dt'), table.xpath('dd')):
+            key = (dt.text_content() or '').strip()
+            if key:
+                data[key] = _cell_value(dd)
 
-    ATTR_MAP = {'メーカー': 'producer', 'AV女優名': 'actress', 'メーカー品番': 'dvdid', 'シリーズ': 'serial', '配信開始日': 'publish_date'}
+    # 没有元数据表说明这个番号在站点上不存在（反查页面是搜索/推荐页）
+    if not data:
+        raise MovieNotFoundError(__name__, movie.dvdid)
+
+    # 标题：<h1>… - CAWD-764</h1>，去掉后缀里的番号和前缀里的【番号】
+    title = ''
+    h1 = html.xpath('//h1')
+    if h1:
+        title = (h1[0].text_content() or '').strip()
+        title = re.sub(r'\s*[-–—]\s*' + re.escape(movie.dvdid) + r'\s*$', '', title, flags=re.I)
+        title = title.replace(f'【{movie.dvdid}】', '').replace(f'[{movie.dvdid}]', '')
+        title = title.strip()
+
+    # 封面：优先找文件名里含本番号的图（DMM 图床 / mgstage 图床混用）
+    cover = _pick_cover(html, movie.dvdid)
+    if cover:
+        movie.cover = cover
+
     for key, attr in ATTR_MAP.items():
-        setattr(movie, attr, data.get(key))
-    movie.title = title
+        value = data.get(key)
+        if not value:
+            continue
+        if attr == 'actress':
+            movie.actress = value if isinstance(value, list) else [value]
+        else:
+            setattr(movie, attr, value)
+
+    if title:
+        movie.title = title
     movie.uncensored = False    # 服务器在日本且面向日本国内公开发售，不会包含无码片
 
 
@@ -64,7 +129,7 @@ if __name__ == "__main__":
     import pretty_errors
     pretty_errors.configure(display_link=True)
 
-    movie = MovieInfo('259LUXU-593')
+    movie = MovieInfo('CAWD-764')
     try:
         parse_data(movie)
         print(movie)

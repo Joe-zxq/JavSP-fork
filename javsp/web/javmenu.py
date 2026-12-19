@@ -25,25 +25,49 @@ def parse_data(movie: MovieInfo):
         raise MovieNotFoundError(__name__, movie.dvdid)
 
     html = resp2html(r)
-    container = html.xpath("//div[@class='col-md-9 px-0']")[0]
-    title = container.xpath("div[@class='col-12 mb-3']/h1/strong/text()")[0]
+    # 站点改版后不再有 col-md-9 px-0 这个容器，但它只是页面外层布局，
+    # 下面解析用到的锚点在整页范围内同样唯一，因此退化为从整页查找。
+    container_tag = html.xpath("//div[@class='col-md-9 px-0']")
+    container = container_tag[0] if container_tag else html
+    title_tag = html.xpath("//div[@class='col-12 mb-3']/h1/strong/text()")
+    if not title_tag:
+        # 改版后标题改为 h1 内的文本，且带上番号前缀
+        title_tag = [t.strip() for t in html.xpath("//h1//text()") if t.strip()]
+    if not title_tag:
+        raise MovieNotFoundError(__name__, movie.dvdid)
+    title = title_tag[0]
     # 竟然还在标题里插广告，真的疯了。要不是我已经写了抓取器，才懒得维护这个破站
     title = title.replace('  | JAV目錄大全 | 每日更新', '')
     title = title.replace(' 免費在線看', '').replace(' 免費AV在線看', '')
     cover_tag = container.xpath("//div[@class='single-video']")
     if len(cover_tag) > 0:
+        # 改版后 single-video 里包的是 <img>，不再是带 data-poster 的 <video>
         video_tag = cover_tag[0].find('video')
-        # URL首尾竟然也有空格……
-        movie.cover = video_tag.get('data-poster').strip()
+        if video_tag is not None and video_tag.get('data-poster'):
+            # URL首尾竟然也有空格……
+            movie.cover = video_tag.get('data-poster').strip()
+        elif video_tag is not None and video_tag.get('poster'):
+            # 另一套模板用的是标准的 poster 属性
+            movie.cover = video_tag.get('poster').strip()
+        else:
+            poster_img = cover_tag[0].xpath(".//img/@src")
+            if poster_img:
+                movie.cover = poster_img[0].strip()
         # 预览影片改为blob了，无法获取
         # movie.preview_video = video_tag.find('source').get('src').strip()
     else:
         cover_img_tag = container.xpath("//img[@class='lazy rounded']/@data-src")
         if cover_img_tag:
             movie.cover = cover_img_tag[0].strip()
-    info = container.xpath("//div[@class='card-body']")[0]
-    publish_date = info.xpath("div/span[contains(text(), '日期:')]")[0].getnext().text
-    duration = info.xpath("div/span[contains(text(), '時長:')]")[0].getnext().text.replace('分鐘', '')
+    info_tag = container.xpath("//div[@class='card-body']")
+    if not info_tag:
+        raise MovieNotFoundError(__name__, movie.dvdid)
+    info = info_tag[0]
+    # 改版后日期字段由 '日期:' 改名为 '發佈於:'
+    publish_tag = info.xpath("div/span[contains(text(), '日期:') or contains(text(), '發佈於:')]")
+    publish_date = publish_tag[0].getnext().text if publish_tag and publish_tag[0].getnext() is not None else None
+    duration_tag = info.xpath("div/span[contains(text(), '時長:')]")
+    duration = duration_tag[0].getnext().text.replace('分鐘', '') if duration_tag and duration_tag[0].getnext() is not None else None
     producer = info.xpath("div/span[contains(text(), '製作:')]/following-sibling::a/span/text()")
     if producer:
         movie.producer = producer[0]
@@ -65,8 +89,13 @@ def parse_data(movie: MovieInfo):
 
     if (not movie.cover) and preview_pics:
         movie.cover = preview_pics[0]
+    clean_title = title.replace(movie.dvdid, '').strip()
+    # 影片页不存在时，站点会返回“猜你喜歡”聚合页（HTTP 200，没有番号字段和影片标题），
+    # 必须按未找到处理，否则会把聚合页的标题当成影片信息写进nfo。
+    if not publish_date and not clean_title and not movie.cover:
+        raise MovieNotFoundError(__name__, movie.dvdid)
     movie.url = url
-    movie.title = title.replace(movie.dvdid, '').strip()
+    movie.title = clean_title
     movie.preview_pics = preview_pics
     movie.publish_date = publish_date
     movie.duration = duration

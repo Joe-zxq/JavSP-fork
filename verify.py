@@ -17,6 +17,7 @@ import argparse
 import os
 import py_compile
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -86,6 +87,12 @@ def read_text(path, limit=200000):
 # ---------------------------------------------------------------- quick
 
 def quick():
+    # 所有临时产物都放在这一个临时目录下，退出（正常返回或异常）时统一清理
+    with tempfile.TemporaryDirectory(prefix='javsp-verify-') as work:
+        return _quick(work)
+
+
+def _quick(work):
     r = Report()
     os.chdir(REPO)
 
@@ -154,7 +161,8 @@ def quick():
             r.check('编译: %s' % rel, False, str(e)[:200])
 
     print('\n== 4. 日志链路（文件 + 过滤 + 级别）==')
-    tmp = tempfile.mkdtemp(prefix='javsp-verify-')
+    tmp = os.path.join(work, 'tmp')
+    os.makedirs(tmp)
     logfile = os.path.join(tmp, 'JavSP.log')
     code = (
         "import logging, sys\n"
@@ -188,7 +196,8 @@ def quick():
     # 历史日志：每轮一个文件，超出保留上限的自动清理
     import javsp.log as _log
     _tmp_base = _log._base_dir
-    _hist_root = tempfile.mkdtemp()
+    _hist_root = os.path.join(work, 'history')
+    os.makedirs(_hist_root)
     try:
         _log._base_dir = lambda: _hist_root
         _lp = os.path.join(_hist_root, 'JavSP.log')
@@ -302,9 +311,9 @@ def quick():
             snap_broken['started'] == 1 and snap_broken['ok'] == 0, snap_broken)
 
     # 目标目录冲突：整目录去重，保证"一个文件夹一部影片"，nfo 不会被覆盖
-    import tempfile as _tf
     from javsp.datatype import Movie as _Movie
-    d = _tf.mkdtemp()
+    d = os.path.join(work, 'collision')
+    os.makedirs(d)
 
     def _mk(name):
         m = _Movie('ABC-123')
@@ -325,7 +334,8 @@ def quick():
     r.check('改名后 nfo 跟着搬', m2.nfo_file.startswith(m2.save_dir), m2.nfo_file)
 
     # 失败的整理不能在库里留下空壳目录（只有封面/nfo、没有视频）
-    root = _tf.mkdtemp()
+    root = os.path.join(work, 'cleanup')
+    os.makedirs(root)
     sub = os.path.join(root, '女优A', '[X-1] 标题')
     os.makedirs(sub)
     open(os.path.join(sub, 'fanart.jpg'), 'wb').write(b'x')
@@ -351,7 +361,8 @@ def quick():
 
     # 多版本（同番号的 -U/-C 不同版本）整理到同一目录，供 Jellyfin 切换。
     # 版本名的映射关系已在上面的分片段覆盖，这里只验证落盘与重跑行为。
-    dv = _tf.mkdtemp()
+    dv = os.path.join(work, 'multi')
+    os.makedirs(dv)
     ov = os.path.join(dv, 'out')
     os.makedirs(ov)
     srcs = []
@@ -458,7 +469,8 @@ def quick():
     # 库修复类脚本直接改写已有 nfo，出错不可逆：验证"备份存在 + 无临时文件残留"
     try:
         import subprocess as _sp
-        _td = _tf.mkdtemp()
+        _td = os.path.join(work, 'fix_tool')
+        os.makedirs(_td)
         # 目录名要带 -U 标记：fix_censor 是按目录名判断该片应为无码还是中字的
         _mv = os.path.join(_td, '某女优', '[X-1-U] 测试')
         os.makedirs(_mv)
@@ -534,9 +546,20 @@ def quick():
 # ---------------------------------------------------------------- e2e
 
 def e2e(code='CAWD-764', keep=False, twice=False):
+    tmp = tempfile.mkdtemp(prefix='javsp-e2e-')
+    try:
+        result = _e2e(tmp, code, twice)
+    finally:
+        if not keep:
+            shutil.rmtree(tmp, ignore_errors=True)
+    if keep:
+        print('\n产物保留在: %s' % tmp)
+    return result
+
+
+def _e2e(tmp, code, twice):
     r = Report()
     os.chdir(REPO)
-    tmp = tempfile.mkdtemp(prefix='javsp-e2e-')
     scan = os.path.join(tmp, 'scan')
     out = os.path.join(tmp, 'out')
     os.makedirs(scan)
@@ -612,11 +635,6 @@ def e2e(code='CAWD-764', keep=False, twice=False):
         r.check('生成了 -2 副本', any('-2' in v for v in vids), vids)
         r.check('原文件仍在（没被覆盖）', any(v == code + '.mp4' for v in vids), vids)
 
-    if keep:
-        print('\n产物保留在: %s' % tmp)
-    else:
-        import shutil
-        shutil.rmtree(tmp, ignore_errors=True)
     return r.summary()
 
 

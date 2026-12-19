@@ -57,14 +57,26 @@ class Report:
 
 
 def run_javsp(args, timeout=300, env_extra=None):
-    env = dict(os.environ, PYTHONIOENCODING='utf-8', PYTHONUNBUFFERED='1',
-               # 验证跑的日志写到临时文件，不要去污染你自己的 JavSP.log
-               JAVSP_LOG_FILE=os.path.join(tempfile.gettempdir(), 'javsp-verify-run.log'))
+    env = dict(os.environ, PYTHONIOENCODING='utf-8', PYTHONUNBUFFERED='1')
     if env_extra:
         env.update(env_extra)
-    return subprocess.run([PY, '-m', 'javsp'] + args, cwd=REPO, env=env,
-                          capture_output=True, text=True, encoding='utf-8',
-                          errors='replace', timeout=timeout)
+    tmp_log = None
+    if 'JAVSP_LOG_FILE' not in env:
+        # 验证跑的日志写到一次性临时文件，不要去污染你自己的 JavSP.log；
+        # 子进程无论正常结束还是超时都删除它
+        fd, tmp_log = tempfile.mkstemp(prefix='javsp-verify-', suffix='.log')
+        os.close(fd)
+        env['JAVSP_LOG_FILE'] = tmp_log
+    try:
+        return subprocess.run([PY, '-m', 'javsp'] + args, cwd=REPO, env=env,
+                              capture_output=True, text=True, encoding='utf-8',
+                              errors='replace', timeout=timeout)
+    finally:
+        if tmp_log:
+            try:
+                os.remove(tmp_log)
+            except OSError:
+                pass
 
 
 def find_movie_dirs(root):

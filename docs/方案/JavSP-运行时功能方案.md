@@ -109,7 +109,7 @@ ETA        = elapsed / processed * (total - processed)   # processed=0 时显示
 |---|---|---|
 | 日志解析器 + 运行报告 JSON | ✅ | `panel/panel.py` `RunRecorder` |
 | 进度/ETA | ✅ | `panel/panel.py` `renderProgress` / `/api/status` |
-| `/api/reports` + 最近运行卡片 | ✅ | `panel/panel.py` `list_reports` / `panel/app.js` |
+| `/api/reports` + 最近运行卡片 | ✅ | `panel/panel.py` `list_reports` / `panel/js/reports.js` |
 | 日志轮转 | ✅ | `javsp/log.py` `_rotate_if_large` / `archive_previous_run` |
 | 日志噪声与分片归因 | ✅ | `javsp/web/javdb.py`、`javsp/log.py` `DetailedFormatter` |
 

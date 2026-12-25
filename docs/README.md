@@ -14,7 +14,7 @@ JavSP-fork/
 ├── panel/              本地面板（只依赖 Python 标准库）
 │   ├── panel.py        HTTP 服务与进程调度
 │   ├── index.html      页面骨架
-│   ├── app.js          前端逻辑
+│   ├── js/             前端逻辑（原生 ES Module，按职责分文件）
 │   ├── style.css       样式
 │   ├── fix_runner.py   库修复执行器
 │   ├── start-panel.bat 启动面板（默认 127.0.0.1:8765）

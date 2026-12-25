@@ -1,68 +1,133 @@
-  :root { color-scheme: dark; }
-  * { box-sizing: border-box; }
-  body { margin: 0; font: 14px/1.6 "Segoe UI", "Microsoft YaHei", sans-serif;
-         background: #15171c; color: #e6e8ee; }
-  .wrap { max-width: 1080px; margin: 0 auto; padding: 24px 20px 40px; }
-  h1 { font-size: 19px; margin: 0 0 4px; font-weight: 600; }
-  .sub { color: #8b93a5; font-size: 12px; margin-bottom: 20px; }
-  .card { background: #1c1f27; border: 1px solid #2a2f3a; border-radius: 10px;
-          padding: 16px; margin-bottom: 14px; }
-  .row { display: flex; gap: 10px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
-  .row:last-child { margin-bottom: 0; }
-  label { width: 88px; flex: none; color: #a9b1c2; font-size: 13px; }
-  input[type=text], select { background: #12141a; color: #e6e8ee; font-family: inherit;
-      border: 1px solid #333948; border-radius: 7px; padding: 9px 11px; font-size: 13px; }
-  input[type=text] { flex: 1; min-width: 0; }
-  input[type=text]:focus, select:focus { outline: none; border-color: #4b7bec; }
-  button { background: #2a2f3a; color: #dfe3ec; border: 1px solid #3a4152; font-family: inherit;
-      border-radius: 7px; padding: 8px 14px; font-size: 13px; cursor: pointer; }
-  button:hover { background: #333a48; }
-  button.primary { background: #3b6fe0; border-color: #3b6fe0; color: #fff; font-weight: 600; }
-  button.primary:hover { background: #4a7cf0; }
-  button.danger { background: #4a2530; border-color: #6a2f3d; color: #ffb3c0; }
-  button:disabled { opacity: .45; cursor: default; }
-  /* 小号按钮：卡片行内嵌的那种，不占地方 */
-  button.mini { font-size: 11px; padding: 4px 11px; border-radius: 12px; }
-  .actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-  .status { margin-left: auto; font-size: 12px; color: #8b93a5; }
-  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%;
-         background: #555c6b; margin-right: 6px; vertical-align: 1px; }
-  .dot.run { background: #3ddc84; box-shadow: 0 0 8px #3ddc8499; }
-  .net { font-size: 12px; padding: 3px 9px; border-radius: 20px; border: 1px solid #3a4152;
-         color: #9aa3b5; white-space: nowrap; max-width: min(560px, 100%);
-         overflow: hidden; text-overflow: ellipsis; }
-  .net.ok { color: #7ee2a8; border-color: #2f6b48; background: #16261d; }
-  .net.bad { color: #ffb3c0; border-color: #6a2f3d; background: #2a1a20; }
-  .net.busy { color: #f0d38a; border-color: #6b5a2f; background: #26221a; }
-  /* 两块日志共用一套外观，只有高度不同 */
-  .logbox { margin: 0; overflow: auto; background: #0f1116;
-      border: 1px solid #262b36; border-radius: 8px; padding: 12px;
-      font: 12px/1.5 Consolas, "Cascadia Mono", monospace; color: #c8cfdd;
-      white-space: pre-wrap; word-break: break-all; }
-  pre#log { height: 46vh; }
-  pre#toolLog { height: 34vh; margin-top: 4px; }
-  .hint { color: #6f7789; font-size: 12px; margin-top: 8px; }
-  a { color: #79a6ff; }
-  .progress { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
-  .pbar { flex: 1; height: 6px; background: #262b36; border-radius: 3px; overflow: hidden; }
-  .pbar i { display: block; height: 100%; width: 0; background: #3ddc84; transition: width .3s; }
-  .progress span { font-size: 12px; color: #8b93a5; white-space: nowrap; }
-  /* 库健康 */
-  .health { margin-top: 12px; }
-  .hscore { display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px; }
-  .hscore b { font-size: 28px; color: #3ddc84; line-height: 1; }
-  .hscore .hint { margin: 0; }
-  .hsub { margin: 12px 0 4px; font-size: 12px; color: #6f7789;
-          text-transform: uppercase; letter-spacing: .04em; }
-  .hrow { display: flex; justify-content: space-between; gap: 12px;
-          font-size: 13px; padding: 4px 0; border-bottom: 1px solid #23272f; }
-  .hrow:last-child { border-bottom: none; }
-  .hrow .k { color: #aeb6c6; }
-  .hrow .v { color: #d7dce6; font-variant-numeric: tabular-nums; }
-  .hrow .v.ok { color: #3ddc84; }
-  .hrow .v.bad { color: #ff8f9c; }
-  .hrow .mini { font-size: 11px; padding: 2px 10px; border-radius: 12px;
-                margin-left: 8px; flex: none; }
-  /* 每个检查项下面的说明小字 */
-  .hnak { font-size: 11px; color: #6f7789; line-height: 1.45;
-          padding: 0 0 6px; margin-top: -2px; }
+/* JavSP 整理面板样式。深色为主，信息密度优先：这是一个自己用的排查工具，
+   不是给外人看的落地页。 */
+
+:root { color-scheme: dark; }
+* { box-sizing: border-box; }
+/* 组件里用 hidden 属性控制显隐，别被下面的 display 规则顶掉 */
+[hidden] { display: none !important; }
+
+body { margin: 0; font: 14px/1.6 "Segoe UI", "Microsoft YaHei", sans-serif;
+       background: #15171c; color: #e6e8ee; }
+.wrap { max-width: 1080px; margin: 0 auto; padding: 24px 20px 40px; }
+h1 { font-size: 19px; margin: 0 0 4px; font-weight: 600; }
+.sub { color: #8b93a5; font-size: 12px; margin-bottom: 20px; }
+code { font: 12px/1.4 Consolas, "Cascadia Mono", monospace; color: #c8cfdd; }
+
+/* ---------- 顶部常驻状态条 ---------- */
+.topbar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center;
+          gap: 10px; flex-wrap: wrap; padding: 8px 20px;
+          background: #1c1f27f2; border-bottom: 1px solid #2a2f3a;
+          backdrop-filter: blur(6px); font-size: 13px; }
+.topbar .tb-text { color: #8b93a5; font-variant-numeric: tabular-nums; }
+.topbar .tb-spacer { flex: 1; }
+
+/* ---------- 卡片与表单行 ---------- */
+.card { background: #1c1f27; border: 1px solid #2a2f3a; border-radius: 10px;
+        padding: 16px; margin-bottom: 14px; }
+.card h2 { font-size: 15px; margin: 0 0 12px; font-weight: 600; }
+.row { display: flex; gap: 10px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
+.row:last-child { margin-bottom: 0; }
+.mt { margin-top: 12px; }
+.mt-s { margin-top: 6px; }
+label, .label { width: 88px; flex: none; color: #a9b1c2; font-size: 13px; }
+input[type=text], select { background: #12141a; color: #e6e8ee; font-family: inherit;
+    border: 1px solid #333948; border-radius: 7px; padding: 9px 11px; font-size: 13px; }
+input[type=text] { flex: 1; min-width: 0; }
+input[type=text]:focus, select:focus { outline: none; border-color: #4b7bec; }
+button { background: #2a2f3a; color: #dfe3ec; border: 1px solid #3a4152; font-family: inherit;
+    border-radius: 7px; padding: 8px 14px; font-size: 13px; cursor: pointer; }
+button:hover { background: #333a48; }
+button.primary { background: #3b6fe0; border-color: #3b6fe0; color: #fff; font-weight: 600; }
+button.primary:hover { background: #4a7cf0; }
+button.danger { background: #4a2530; border-color: #6a2f3d; color: #ffb3c0; }
+button:disabled { opacity: .45; cursor: default; }
+/* 小号按钮：卡片行内嵌的那种，不占地方 */
+button.mini { font-size: 11px; padding: 4px 11px; border-radius: 12px; }
+.actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.status { margin-left: auto; font-size: 12px; color: #8b93a5; }
+
+/* 危险操作单独一栏：和正常操作隔开，误点代价最大 */
+.danger-zone { display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+               margin-top: 12px; padding-top: 12px; border-top: 1px dashed #3a2a30; }
+.danger-zone .hint { margin: 0; }
+
+/* ---------- 状态点与徽标 ---------- */
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+       background: #555c6b; margin-right: 6px; vertical-align: 1px; flex: none; }
+.dot.run { background: #3ddc84; box-shadow: 0 0 8px #3ddc8499; }
+.dot.off { background: #ff8f9c; }
+.net { font-size: 12px; padding: 3px 9px; border-radius: 20px; border: 1px solid #3a4152;
+       color: #9aa3b5; white-space: nowrap; max-width: min(560px, 100%);
+       overflow: hidden; text-overflow: ellipsis; }
+.net.ok { color: #7ee2a8; border-color: #2f6b48; background: #16261d; }
+.net.bad { color: #ffb3c0; border-color: #6a2f3d; background: #2a1a20; }
+.net.busy { color: #f0d38a; border-color: #6b5a2f; background: #26221a; }
+
+/* ---------- 日志框 ---------- */
+/* 两块日志共用一套外观，只有高度不同 */
+.logbox { margin: 0; overflow: auto; background: #0f1116;
+    border: 1px solid #262b36; border-radius: 8px; padding: 12px;
+    font: 12px/1.5 Consolas, "Cascadia Mono", monospace; color: #c8cfdd;
+    white-space: pre-wrap; word-break: break-all; }
+pre#log { height: 46vh; margin-top: 8px; }
+pre#toolLog { height: 34vh; margin-top: 4px; }
+pre#reportLog { height: 22vh; margin-top: 8px; }
+.hint { color: #6f7789; font-size: 12px; margin-top: 8px; }
+a { color: #79a6ff; }
+
+/* ---------- 进度条 ---------- */
+.progress { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.pbar { flex: 1; height: 6px; background: #262b36; border-radius: 3px; overflow: hidden; }
+.pbar i { display: block; height: 100%; width: 0; background: #3ddc84; transition: width .3s; }
+.progress span { font-size: 12px; color: #8b93a5; white-space: nowrap; }
+
+/* ---------- 库健康 ---------- */
+.health { margin-top: 12px; }
+.hscore { display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px; }
+.hscore b { font-size: 28px; color: #3ddc84; line-height: 1; }
+.hscore .hint { margin: 0; }
+.hsub { margin: 12px 0 4px; font-size: 12px; color: #6f7789;
+        text-transform: uppercase; letter-spacing: .04em; }
+.hrow { display: flex; justify-content: space-between; gap: 12px; align-items: center;
+        font-size: 13px; padding: 4px 0; border-bottom: 1px solid #23272f; }
+.hrow:last-child { border-bottom: none; }
+.hrow .k { color: #aeb6c6; }
+.hrow .v { color: #d7dce6; font-variant-numeric: tabular-nums; }
+.hrow .v.ok { color: #3ddc84; }
+.hrow .v.bad { color: #ff8f9c; }
+.hrow .mini { font-size: 11px; padding: 2px 10px; border-radius: 12px;
+              margin-left: 8px; flex: none; }
+/* 每个检查项下面的说明小字 */
+.hnak { font-size: 11px; color: #6f7789; line-height: 1.45;
+        padding: 0 0 6px; margin-top: -2px; }
+
+/* ---------- 折叠卡片（最近运行） ---------- */
+details.card > summary { cursor: pointer; user-select: none; font-weight: 600;
+                        color: #a9b1c2; }
+details.card > summary::marker { color: #6f7789; }
+details.card[open] > summary { margin-bottom: 12px; }
+details.card > summary .hint { margin: 0 0 0 8px; font-weight: 400; }
+
+/* ---------- 右下角提示条 ---------- */
+.toasts { position: fixed; right: 16px; bottom: 16px; z-index: 40;
+          display: flex; flex-direction: column; gap: 8px;
+          max-width: min(420px, calc(100vw - 32px)); }
+.toast { background: #1c1f27; border: 1px solid #3a4152; border-left: 4px solid #4b7bec;
+         color: #e6e8ee; padding: 10px 12px; border-radius: 8px; font-size: 13px;
+         cursor: pointer; box-shadow: 0 6px 20px #0008;
+         white-space: pre-wrap; word-break: break-word; }
+.toast.warn { border-left-color: #f0d38a; }
+.toast.error { border-left-color: #ff8f9c; }
+
+/* ---------- 窄屏：面板偶尔会在被缩小的窗口里开 ---------- */
+@media (max-width: 640px) {
+  .wrap { padding: 16px 12px 32px; }
+  .topbar { padding: 8px 12px; }
+  label, .label { width: 100%; }
+  .row { gap: 8px; }
+  input[type=text], select { width: 100%; }
+  .actions button { flex: 1 1 auto; }
+  .status { margin-left: 0; width: 100%; }
+  pre#log { height: 40vh; }
+  pre#toolLog { height: 30vh; }
+}

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """JavSP 本地操作面板（只依赖 Python 标准库）
 
-前端在 index.html / app.js / style.css 三个文件里（拆出来是为了编辑器高亮、
+前端在 index.html / style.css / js/*.js 里（拆出来是为了编辑器高亮、
 改完刷新浏览器即可生效，无需重启面板）；本文件只负责 HTTP 服务与进程调度。
 
 启动后浏览器打开 http://127.0.0.1:8765 即可：
@@ -1231,10 +1231,11 @@ PAGE_DIR = BASE
 
 
 def load_static(name: str) -> bytes:
-    """读取 index.html / app.js / style.css
+    """读取 index.html / style.css / js/*.js
 
     前端拆成独立文件是为了让编辑器能正常高亮、改完刷新浏览器即可生效，
     不再需要重启面板；面板本身仍然零依赖、整个目录拷走就能跑。
+    name 由调用方（Handler.STATIC / Handler.JS_PATH）给出，不会是外部输入。
     """
     with open(os.path.join(PAGE_DIR, name), 'rb') as f:
         return f.read()
@@ -1259,9 +1260,13 @@ class Handler(BaseHTTPRequestHandler):
     # 前端静态文件：路径 → (文件名, Content-Type)
     STATIC = {
         '/index.html': ('index.html', 'text/html; charset=utf-8'),
-        '/app.js': ('app.js', 'application/javascript; charset=utf-8'),
         '/style.css': ('style.css', 'text/css; charset=utf-8'),
     }
+
+    # ES Module 脚本放在 js/ 下。只放行「js/ + 纯文件名.js」这一种形状：
+    # 如果直接拿请求路径去拼文件，/js/../panel-state.json 之类会把面板自己的
+    # 状态和日志文件读出去，所以这里用正则把形状钉死（不含 / 和 .）。
+    JS_PATH = re.compile(r'^/js/([A-Za-z0-9_-]+\.js)$')
 
     def _serve_static(self, name, ctype):
         try:
@@ -1287,6 +1292,11 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == '/' or u.path in self.STATIC:
             name, ctype = self.STATIC.get(u.path, self.STATIC['/index.html'])
             self._serve_static(name, ctype)
+            return
+        m = self.JS_PATH.match(u.path)
+        if m:
+            self._serve_static('js/' + m.group(1),
+                               'application/javascript; charset=utf-8')
             return
         if u.path == '/api/status':
             offset = 0

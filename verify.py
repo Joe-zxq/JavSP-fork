@@ -244,18 +244,28 @@ def _quick(work):
                                    'MSG'} == set(), sorted(_msgs.__dict__.keys())[:5])
     r.check('面板有强制结束', callable(getattr(panel, 'force_stop', None)))
 
-    # 前端拆成独立文件后，三个资源都要在、且 index.html 引用它们
+    # 前端拆成独立文件后，资源都要在、且 index.html 引用它们
     _pdir = os.path.join(REPO, 'panel')
-    for _name in ('index.html', 'app.js', 'style.css'):
+    for _name in ('index.html', 'style.css', 'js/main.js'):
         r.check('前端文件存在: %s' % _name,
                 os.path.isfile(os.path.join(_pdir, _name)))
     try:
         _idx = open(os.path.join(_pdir, 'index.html'), encoding='utf-8').read()
-        r.check('index.html 引用 app.js', 'src="/app.js"' in _idx)
+        r.check('index.html 以 ES Module 引用 main.js',
+                'type="module" src="/js/main.js"' in _idx)
         r.check('index.html 引用 style.css', 'href="/style.css"' in _idx)
         r.check('index.html 不再内联样式', '<style>' not in _idx)
-        _js = open(os.path.join(_pdir, 'app.js'), encoding='utf-8').read()
-        r.check('app.js 有轮询逻辑', 'async function poll' in _js)
+        r.check('index.html 不再有内联 onclick（改用事件委托）',
+                'onclick=' not in _idx)
+        _js = open(os.path.join(_pdir, 'js', 'main.js'), encoding='utf-8').read()
+        r.check('main.js 有轮询逻辑', 'async function tick' in _js)
+        # 静态文件服务只放行 js/ 下的纯文件名，防止把面板自己的状态/日志读出去
+        _re = panel.Handler.JS_PATH
+        r.check('静态服务放行 /js/main.js', bool(_re.match('/js/main.js')))
+        r.check('静态服务拒绝路径穿越',
+                not _re.match('/js/../panel-state.json')
+                and not _re.match('/js/sub/x.js')
+                and not _re.match('/js/panel.log'))
     except OSError as e:
         r.check('前端文件可读', False, repr(e)[:100])
 
